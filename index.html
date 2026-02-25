@@ -1,27 +1,840 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Project Command Center</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body, html { width: 100%; height: 100%; overflow: hidden; }
-        iframe {
-            width: 100%;
-            height: 100%;
-            border: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Project Command Center</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body,html{width:100%;height:100%;font-family:'Plus Jakarta Sans',sans-serif}
+#root{width:100%;min-height:100vh}
+@keyframes confettiFall{0%{transform:translateY(-20px) rotate(0deg);opacity:1}100%{transform:translateY(100vh) rotate(720deg);opacity:0}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
+</style>
 </head>
 <body>
-    <iframe 
-        src="https://claude.ai/public/artifacts/1a1875fa-d583-4bee-a6fc-c19fbb9d10a2" 
-        allow="clipboard-write"
-        loading="eager">
-    </iframe>
+<div id="root"></div>
+<script>
+/*================================================================
+  FIREBASE CONFIG - Replace values below with your Firebase config.
+  See setup instructions in the guide provided.
+================================================================*/
+var FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBRvz_5Yp_y7gU1qyOypyqLYA5P0P633tE",
+  authDomain: "project-command-center-f95ef.firebaseapp.com",
+  databaseURL: "https://project-command-center-f95ef-default-rtdb.firebaseio.com",
+  projectId: "project-command-center-f95ef",
+  storageBucket: "project-command-center-f95ef.firebasestorage.app",
+  messagingSenderId: "899625719079",
+  appId: "1:899625719079:web:47b79afe92b0fbe17b0502"
+};
+var db = null;
+try {
+  if (FIREBASE_CONFIG.apiKey !== "PASTE_YOUR_API_KEY") {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+    console.log("Firebase connected!");
+  } else {
+    console.log("Firebase not configured - using local storage.");
+  }
+} catch(e) { console.warn("Firebase error:", e); }
+</script>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const PRIORITIES = ["Critical", "High", "Medium", "Low"];
+const STATUSES = ["Not Started", "Planning", "In Progress", "On Hold", "Under Review", "Complete"];
+const PROJECT_TYPES = ["Construction", "Energy", "Finance", "MFI", "Engineering", "Infrastructure", "Real Estate", "Mining", "Agriculture", "Technology", "Water & Sanitation", "Transport & Logistics", "Other"];
+
+const PRIORITY_COLORS = {
+  Critical: { bg: "#FEE2E2", bar: "#991B1B", text: "#991B1B", glow: "rgba(153,27,27,0.2)" },
+  High: { bg: "#FEF3C7", bar: "#DC2626", text: "#92400E", glow: "rgba(220,38,38,0.2)" },
+  Medium: { bg: "#DBEAFE", bar: "#2563EB", text: "#1E40AF", glow: "rgba(37,99,235,0.2)" },
+  Low: { bg: "#D1FAE5", bar: "#059669", text: "#065F46", glow: "rgba(5,150,105,0.2)" },
+};
+
+const STATUS_COLORS = {
+  "Not Started": { dot: "#94A3B8", bg: "#F1F5F9" },
+  Planning: { dot: "#8B5CF6", bg: "#EDE9FE" },
+  "In Progress": { dot: "#3B82F6", bg: "#DBEAFE" },
+  "On Hold": { dot: "#F59E0B", bg: "#FEF3C7" },
+  "Under Review": { dot: "#EC4899", bg: "#FCE7F3" },
+  Complete: { dot: "#10B981", bg: "#D1FAE5" },
+};
+
+const emptyProject = {
+  name: "", description: "", projectType: "Construction", customType: "", priority: "Medium",
+  status: "Not Started", startDate: "", endDate: "", budget: "", currency: "USD",
+  milestones: [], stakeholders: "", dependencies: "", risks: "", successCriteria: "",
+  resources: "", location: "",
+};
+
+const font = "'Plus Jakarta Sans', sans-serif";
+
+// Storage
+const save = async (p) => {
+  if (!db) { localStorage.setItem('pcc-projects', JSON.stringify(p)); return; }
+  try { await db.ref('projects').set(p); } catch(e) { console.error(e); localStorage.setItem('pcc-projects', JSON.stringify(p)); }
+};
+const load = async () => {
+  if (!db) { try { return JSON.parse(localStorage.getItem('pcc-projects') || '[]'); } catch { return []; } }
+  try { const snap = await db.ref('projects').once('value'); return snap.val() || []; } catch(e) { console.error(e); return []; }
+};
+
+// Confetti
+function Confetti({ active }) {
+  if (!active) return null;
+  const particles = Array.from({ length: 50 }, (_, i) => ({
+    id: i, left: Math.random() * 100, delay: Math.random() * 0.5, dur: 1.5 + Math.random() * 1.5,
+    color: ["#0EA5E9", "#F59E0B", "#10B981", "#EC4899", "#8B5CF6", "#EF4444"][Math.floor(Math.random() * 6)],
+    size: 4 + Math.random() * 6, rot: Math.random() * 360,
+  }));
+  return (
+    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999, overflow: "hidden" }}>
+      <style>{`@keyframes confettiFall { 0% { transform: translateY(-20px) rotate(0deg); opacity:1; } 100% { transform: translateY(100vh) rotate(720deg); opacity:0; } }`}</style>
+      {particles.map((p) => (
+        <div key={p.id} style={{
+          position: "absolute", left: `${p.left}%`, top: -10, width: p.size, height: p.size * 1.5,
+          background: p.color, borderRadius: 2, animation: `confettiFall ${p.dur}s ease-out ${p.delay}s forwards`,
+          transform: `rotate(${p.rot}deg)`,
+        }} />
+      ))}
+    </div>
+  );
+}
+
+// Donut chart
+function DonutChart({ data, size = 140, thickness = 24 }) {
+  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+  let cum = 0;
+  const r = (size - thickness) / 2;
+  const circ = 2 * Math.PI * r;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#F1F5F9" strokeWidth={thickness} />
+      {data.filter(d => d.value > 0).map((d, i) => {
+        const pct = d.value / total;
+        const offset = circ * (1 - pct);
+        const rot = (cum / total) * 360 - 90;
+        cum += d.value;
+        return <circle key={i} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={d.color} strokeWidth={thickness}
+          strokeDasharray={circ} strokeDashoffset={offset} strokeLinecap="round"
+          transform={`rotate(${rot} ${size / 2} ${size / 2})`} style={{ transition: "all 0.6s ease" }} />;
+      })}
+      <text x={size / 2} y={size / 2 - 6} textAnchor="middle" fontSize={22} fontWeight={800} fill="#0F172A" fontFamily={font}>{total}</text>
+      <text x={size / 2} y={size / 2 + 12} textAnchor="middle" fontSize={10} fontWeight={600} fill="#94A3B8" fontFamily={font}>PROJECTS</text>
+    </svg>
+  );
+}
+
+// Milestone builder
+function MilestoneBuilder({ milestones, onChange }) {
+  const add = () => onChange([...milestones, { name: "", date: "" }]);
+  const remove = (i) => onChange(milestones.filter((_, idx) => idx !== i));
+  const update = (i, field, val) => { const m = [...milestones]; m[i] = { ...m[i], [field]: val }; onChange(m); };
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", letterSpacing: 0.5 }}>KEY MILESTONES</label>
+        <button onClick={add} style={{ background: "linear-gradient(135deg,#0EA5E9,#0284C7)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 14px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: font, display: "flex", alignItems: "center", gap: 4 }}>
+          + Add Milestone
+        </button>
+      </div>
+      {milestones.length === 0 && (
+        <div style={{ background: "#F8FAFC", border: "2px dashed #E2E8F0", borderRadius: 10, padding: "20px", textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
+          Click "Add Milestone" to define key project milestones
+        </div>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {milestones.map((m, i) => (
+          <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", background: "#F8FAFC", borderRadius: 10, padding: "8px 12px", border: "1px solid #E2E8F0" }}>
+            <span style={{ fontSize: 12, fontWeight: 800, color: "#0EA5E9", minWidth: 24 }}>#{i + 1}</span>
+            <input value={m.name} onChange={(e) => update(i, "name", e.target.value)} placeholder="Milestone description" style={{
+              flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #E2E8F0", fontSize: 13, fontFamily: font, outline: "none", background: "#fff",
+            }} />
+            <input type="date" value={m.date} onChange={(e) => update(i, "date", e.target.value)} style={{
+              padding: "8px 10px", borderRadius: 8, border: "1px solid #E2E8F0", fontSize: 13, fontFamily: font, background: "#fff", width: 150,
+            }} />
+            <button onClick={() => remove(i)} style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", fontSize: 18, fontWeight: 700, lineHeight: 1, padding: "4px 8px" }}>×</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Detail Modal
+function DetailModal({ project, onClose }) {
+  if (!project) return null;
+  const pc = PRIORITY_COLORS[project.priority];
+  const sc = STATUS_COLORS[project.status];
+  const type = project.projectType === "Other" ? project.customType || "Other" : project.projectType;
+  const Field = ({ label, value }) => value ? (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "#94A3B8", letterSpacing: 0.5, marginBottom: 3 }}>{label}</div>
+      <div style={{ fontSize: 14, color: "#1E293B", lineHeight: 1.5 }}>{value}</div>
+    </div>
+  ) : null;
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.6)", backdropFilter: "blur(4px)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderRadius: 20, maxWidth: 640, width: "100%", maxHeight: "85vh", overflow: "auto", boxShadow: "0 25px 60px rgba(0,0,0,0.3)" }}>
+        {/* Header */}
+        <div style={{ background: `linear-gradient(135deg, ${pc.bar}18, ${pc.bar}08)`, padding: "24px 28px 20px", borderBottom: "1px solid #E2E8F0" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+            <div>
+              <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 12px", borderRadius: 20, background: pc.bg, color: pc.text }}>{project.priority}</span>
+                <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 12px", borderRadius: 20, background: sc.bg, color: sc.dot }}>● {project.status}</span>
+              </div>
+              <h2 style={{ fontSize: 22, fontWeight: 800, color: "#0F172A", margin: 0, fontFamily: font }}>{project.name}</h2>
+              <div style={{ fontSize: 13, color: "#64748B", marginTop: 6 }}>Submitted by <strong>{project.submittedBy}</strong> ({project.submittedByPosition}) • {new Date(project.submittedAt).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" })}</div>
+            </div>
+            <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 24, color: "#94A3B8", cursor: "pointer", padding: "0 4px" }}>×</button>
+          </div>
+        </div>
+        {/* Body */}
+        <div style={{ padding: "24px 28px" }}>
+          <Field label="DESCRIPTION" value={project.description} />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 24px" }}>
+            <Field label="PROJECT TYPE" value={type} />
+            <Field label="BUDGET" value={project.budget ? `${project.currency} ${project.budget}` : null} />
+            <Field label="START DATE" value={project.startDate} />
+            <Field label="END DATE" value={project.endDate} />
+            <Field label="LOCATION" value={project.location} />
+            <Field label="RESOURCES NEEDED" value={project.resources} />
+          </div>
+          <Field label="KEY STAKEHOLDERS" value={project.stakeholders} />
+          <Field label="DEPENDENCIES" value={project.dependencies} />
+          <Field label="RISKS & BLOCKERS" value={project.risks} />
+          <Field label="SUCCESS CRITERIA" value={project.successCriteria} />
+          {project.milestones?.length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#94A3B8", letterSpacing: 0.5, marginBottom: 8 }}>MILESTONES</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {project.milestones.map((m, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, background: "#F8FAFC", borderRadius: 8, padding: "8px 14px", border: "1px solid #E2E8F0" }}>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: "#0EA5E9" }}>#{i + 1}</span>
+                    <span style={{ flex: 1, fontSize: 13, color: "#1E293B" }}>{m.name}</span>
+                    {m.date && <span style={{ fontSize: 12, color: "#64748B", fontWeight: 500 }}>{m.date}</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Gantt Chart
+function GanttChart({ projects, height = 400 }) {
+  const dated = projects.filter((p) => p.startDate && p.endDate);
+  if (!dated.length) return <div style={{ color: "#94A3B8", textAlign: "center", padding: 40, fontFamily: font, background: "#FAFBFC", borderRadius: 12, border: "1px solid #E2E8F0" }}>📊 Add projects with start & end dates to see the Gantt chart</div>;
+  const allStarts = dated.map((p) => new Date(p.startDate).getTime());
+  const allEnds = dated.map((p) => new Date(p.endDate).getTime());
+  const minDate = Math.min(...allStarts);
+  const maxDate = Math.max(...allEnds);
+  const range = maxDate - minDate || 1;
+  const today = Date.now();
+  const todayPos = Math.max(0, Math.min(100, ((today - minDate) / range) * 100));
+  const months = [];
+  const d = new Date(minDate); d.setDate(1);
+  while (d.getTime() <= maxDate + 86400000 * 30) { const pos = ((d.getTime() - minDate) / range) * 100; if (pos >= -5 && pos <= 105) months.push({ label: d.toLocaleDateString("en", { month: "short", year: "2-digit" }), pos: Math.max(0, Math.min(100, pos)) }); d.setMonth(d.getMonth() + 1); }
+  const barH = 34, gap = 6, chartH = dated.length * (barH + gap) + 56;
+  return (
+    <div style={{ borderRadius: 12, border: "1px solid #E2E8F0", background: "#FAFBFC", overflow: "hidden" }}>
+      <div style={{ overflowX: "auto", overflowY: "auto", maxHeight: height }}>
+        <div style={{ display: "flex", minWidth: 750, position: "relative" }}>
+          <div style={{ width: 200, minWidth: 200, borderRight: "1px solid #E2E8F0", background: "#F8FAFC", zIndex: 2 }}>
+            <div style={{ height: 34, borderBottom: "1px solid #E2E8F0", padding: "8px 12px", fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 1, fontFamily: font }}>PROJECT</div>
+            {dated.map((p, i) => (
+              <div key={i} style={{ height: barH, marginTop: i === 0 ? gap : gap, padding: "0 12px", display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ width: 8, height: 8, borderRadius: "50%", background: PRIORITY_COLORS[p.priority]?.bar, flexShrink: 0 }} />
+                <span style={{ fontSize: 12, fontWeight: 600, color: "#1E293B", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontFamily: font }}>{p.name}</span>
+              </div>
+            ))}
+          </div>
+          <div style={{ flex: 1, position: "relative", minHeight: chartH }}>
+            <div style={{ height: 34, borderBottom: "1px solid #E2E8F0", position: "relative" }}>
+              {months.map((m, i) => <span key={i} style={{ position: "absolute", left: `${m.pos}%`, fontSize: 10, color: "#94A3B8", fontWeight: 600, top: 10, fontFamily: font, letterSpacing: 0.5 }}>{m.label}</span>)}
+            </div>
+            {months.map((m, i) => <div key={i} style={{ position: "absolute", left: `${m.pos}%`, top: 34, bottom: 0, width: 1, background: "#F1F5F9" }} />)}
+            {todayPos > 0 && todayPos < 100 && (
+              <div style={{ position: "absolute", left: `${todayPos}%`, top: 0, bottom: 0, width: 2, background: "#EF4444", zIndex: 3, opacity: 0.7 }}>
+                <span style={{ position: "absolute", top: 3, left: 6, fontSize: 9, color: "#EF4444", fontWeight: 800, fontFamily: font, background: "#fff", padding: "1px 4px", borderRadius: 3 }}>TODAY</span>
+              </div>
+            )}
+            {dated.map((p, i) => {
+              const s = new Date(p.startDate).getTime(), e = new Date(p.endDate).getTime();
+              const left = ((s - minDate) / range) * 100, width = Math.max(2, ((e - s) / range) * 100);
+              const colors = PRIORITY_COLORS[p.priority];
+              const done = p.status === "Complete";
+              return (
+                <div key={i} style={{ position: "absolute", left: `${left}%`, width: `${width}%`, top: 34 + gap + i * (barH + gap), height: barH, minWidth: 24 }}>
+                  <div style={{
+                    height: "100%", borderRadius: 6, background: done ? `repeating-linear-gradient(45deg,${colors.bar},${colors.bar} 2px,${colors.bar}CC 2px,${colors.bar}CC 4px)` : `linear-gradient(135deg,${colors.bar},${colors.bar}DD)`,
+                    boxShadow: `0 2px 8px ${colors.glow}`, display: "flex", alignItems: "center", padding: "0 8px", overflow: "hidden", opacity: done ? 0.65 : 1, transition: "all 0.3s",
+                  }}>
+                    <span style={{ fontSize: 10, color: "#fff", fontWeight: 600, whiteSpace: "nowrap", fontFamily: font, textShadow: "0 1px 2px rgba(0,0,0,0.3)" }}>
+                      {new Date(p.startDate).toLocaleDateString("en", { day: "numeric", month: "short" })} – {new Date(p.endDate).toLocaleDateString("en", { day: "numeric", month: "short" })}
+                    </span>
+                  </div>
+                  {/* Milestone diamonds */}
+                  {p.milestones?.filter(m => m.date).map((m, mi) => {
+                    const mTime = new Date(m.date).getTime();
+                    if (mTime < s || mTime > e) return null;
+                    const mPos = ((mTime - s) / (e - s)) * 100;
+                    return <div key={mi} title={m.name} style={{ position: "absolute", left: `${mPos}%`, bottom: -3, width: 8, height: 8, background: "#F59E0B", transform: "rotate(45deg)", border: "1px solid #fff", zIndex: 2 }} />;
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, color, icon }) {
+  return (
+    <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: "18px 20px", flex: "1 1 150px", minWidth: 150, transition: "transform 0.2s, box-shadow 0.2s" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
+        {icon && <span style={{ fontSize: 14 }}>{icon}</span>}
+        <span style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", letterSpacing: 1, fontFamily: font }}>{label}</span>
+      </div>
+      <div style={{ fontSize: 30, fontWeight: 800, color: color || "#0F172A", fontFamily: font }}>{value}</div>
+    </div>
+  );
+}
+
+function App() {
+  const [screen, setScreen] = useState("login");
+  const [role, setRole] = useState("");
+  const [userName, setUserName] = useState("");
+  const [userPosition, setUserPosition] = useState("");
+  const [projects, setProjects] = useState([]);
+  const [form, setForm] = useState({ ...emptyProject });
+  const [adminTab, setAdminTab] = useState("all");
+  const [bossTab, setBossTab] = useState("form");
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [adminPass, setAdminPass] = useState("");
+  const [selectedProject, setSelectedProject] = useState(null);
+  const [showOtherPopup, setShowOtherPopup] = useState(false);
+  const [lastRefresh, setLastRefresh] = useState(new Date());
+  const [searchQuery, setSearchQuery] = useState("");
+  const refreshData = async () => { const p = await load(); setProjects(p); setLastRefresh(new Date()); };
+  const ADMIN_CODE = "admin123";
+
+  useEffect(() => { load().then(setProjects); }, []);
+
+  // Auto-refresh every 10 seconds to pick up new submissions
+  useEffect(() => {
+    if (screen !== "admin") return;
+    const interval = setInterval(refreshData, 10000);
+    return () => clearInterval(interval);
+  }, [screen]);
+
+  // Firebase real-time listener for instant sync
+  useEffect(() => {
+    if (!db) return;
+    const ref = db.ref("projects");
+    const cb = ref.on("value", snap => { const d = snap.val() || []; setProjects(d); setLastRefresh(new Date()); });
+    return () => ref.off("value", cb);
+  }, []);
+
+  const handleSubmit = async () => {
+    if (!form.name || !form.startDate || !form.endDate) return;
+    const np = { ...form, id: Date.now().toString(), submittedBy: userName, submittedByPosition: userPosition, submittedAt: new Date().toISOString() };
+    const updated = [...projects, np];
+    setProjects(updated);
+    await save(updated);
+    setForm({ ...emptyProject });
+    setShowSuccess(true);
+    setTimeout(() => setShowSuccess(false), 3500);
+  };
+
+  const deleteProject = async (id) => { const u = projects.filter((p) => p.id !== id); setProjects(u); await save(u); };
+
+  const exportCSV = (data, filename) => {
+    const headers = ["Project Name","Description","Project Type","Priority","Status","Start Date","End Date","Budget","Currency","Location","Milestones","Stakeholders","Dependencies","Risks","Resources Needed","Success Criteria","Submitted By","Position","Submitted At"];
+    const rows = data.map((p) => {
+      const mStr = (p.milestones || []).map((m, i) => `#${i + 1}: ${m.name}${m.date ? ` (${m.date})` : ""}`).join(" | ");
+      const type = p.projectType === "Other" ? p.customType || "Other" : p.projectType;
+      return [p.name, p.description, type, p.priority, p.status, p.startDate, p.endDate, p.budget, p.currency, p.location, mStr, p.stakeholders, p.dependencies, p.risks, p.resources, p.successCriteria, p.submittedBy, p.submittedByPosition, p.submittedAt].map((v) => `"${(v || "").replace(/"/g, '""')}"`);
+    });
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+  };
+
+  const bosses = [...new Set(projects.map((p) => p.submittedBy))];
+  const myProjects = projects.filter((p) => p.submittedBy === userName);
+  const filteredAdmin = adminTab === "all" ? projects : projects.filter((p) => p.submittedBy === adminTab);
+  const searchedAdmin = searchQuery ? filteredAdmin.filter((p) => [p.name, p.description, p.projectType, p.submittedBy, p.priority, p.status].some((f) => (f || "").toLowerCase().includes(searchQuery.toLowerCase()))) : filteredAdmin;
+
+  const inputStyle = { width: "100%", padding: "12px 14px", borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 14, fontFamily: font, outline: "none", boxSizing: "border-box", background: "#F8FAFC", transition: "border-color 0.2s" };
+  const labelStyle = { fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.8, display: "block", marginBottom: 6, fontFamily: font };
+
+  // =================== LOGIN ===================
+  if (screen === "login") {
+    return (
+      <div style={{ minHeight: "100vh", background: "linear-gradient(160deg, #0F172A 0%, #1E293B 40%, #334155 100%)", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, padding: 20 }}>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+        <style>{`@keyframes float { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-8px); } } @keyframes fadeUp { from { opacity:0; transform:translateY(20px); } to { opacity:1; transform:translateY(0); } } @keyframes pulse { 0%,100%{opacity:0.4;} 50%{opacity:0.8;} }`}</style>
+
+        {/* Floating bg orbs */}
+        <div style={{ position: "fixed", top: "10%", left: "15%", width: 300, height: 300, borderRadius: "50%", background: "radial-gradient(circle, rgba(14,165,233,0.08), transparent)", animation: "float 6s ease-in-out infinite" }} />
+        <div style={{ position: "fixed", bottom: "10%", right: "10%", width: 400, height: 400, borderRadius: "50%", background: "radial-gradient(circle, rgba(139,92,246,0.06), transparent)", animation: "float 8s ease-in-out infinite 1s" }} />
+
+        <div style={{ width: "100%", maxWidth: 480, textAlign: "center", position: "relative", zIndex: 1 }}>
+          <div style={{ animation: "fadeUp 0.6s ease" }}>
+            <div style={{ width: 56, height: 56, borderRadius: 16, background: "linear-gradient(135deg, #0EA5E9, #8B5CF6)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px", fontSize: 24, boxShadow: "0 8px 30px rgba(14,165,233,0.3)" }}>📋</div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#38BDF8", letterSpacing: 4, marginBottom: 12 }}>PROJECT COMMAND CENTER</div>
+            <h1 style={{ fontSize: 34, fontWeight: 800, color: "#F8FAFC", margin: "0 0 6px", lineHeight: 1.2 }}>Project Intake Portal</h1>
+            <p style={{ color: "#64748B", fontSize: 15, marginBottom: 36 }}>Streamlined project collection & visualization</p>
+          </div>
+
+          {/* Submitter Entry */}
+          <div style={{ background: "rgba(255,255,255,0.06)", backdropFilter: "blur(20px)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 20, padding: 28, marginBottom: 16, textAlign: "left", animation: "fadeUp 0.6s ease 0.1s both" }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#38BDF8", letterSpacing: 2, marginBottom: 18, textAlign: "center" }}>PROJECT SUBMITTER</div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ fontSize: 11, fontWeight: 600, color: "#94A3B8", marginBottom: 6, display: "block" }}>Full Name</label>
+              <input value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="e.g., John Moyo" style={{
+                width: "100%", padding: "13px 16px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)",
+                color: "#F8FAFC", fontSize: 15, fontFamily: font, outline: "none", boxSizing: "border-box",
+              }} />
+            </div>
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ fontSize: 11, fontWeight: 600, color: "#94A3B8", marginBottom: 6, display: "block" }}>Position / Title</label>
+              <input value={userPosition} onChange={(e) => setUserPosition(e.target.value)} placeholder="e.g., Director of Engineering" style={{
+                width: "100%", padding: "13px 16px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.08)",
+                color: "#F8FAFC", fontSize: 15, fontFamily: font, outline: "none", boxSizing: "border-box",
+              }} />
+            </div>
+            <button onClick={() => { if (userName.trim() && userPosition.trim()) { setRole("boss"); setScreen("boss"); } }} disabled={!userName.trim() || !userPosition.trim()} style={{
+              width: "100%", padding: "14px 0", borderRadius: 12, border: "none",
+              background: userName.trim() && userPosition.trim() ? "linear-gradient(135deg, #0EA5E9, #0284C7)" : "#334155",
+              color: userName.trim() && userPosition.trim() ? "#fff" : "#64748B", fontSize: 15, fontWeight: 700, fontFamily: font,
+              cursor: userName.trim() && userPosition.trim() ? "pointer" : "not-allowed", transition: "all 0.3s",
+              boxShadow: userName.trim() && userPosition.trim() ? "0 4px 20px rgba(14,165,233,0.3)" : "none",
+            }}>Enter Portal →</button>
+          </div>
+
+          {/* Admin */}
+          <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 20, padding: 24, animation: "fadeUp 0.6s ease 0.2s both" }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", letterSpacing: 2, marginBottom: 14, textAlign: "center" }}>SYSTEM ADMINISTRATOR</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input type="password" value={adminPass} onChange={(e) => setAdminPass(e.target.value)} placeholder="Enter access key" style={{
+                flex: 1, padding: "12px 16px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.05)",
+                color: "#F8FAFC", fontSize: 14, fontFamily: font, outline: "none",
+              }} />
+              <button onClick={() => { if (adminPass === ADMIN_CODE) { setRole("admin"); setScreen("admin"); } }} style={{
+                padding: "12px 24px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.15)", background: adminPass === ADMIN_CODE ? "rgba(245,158,11,0.15)" : "transparent",
+                color: "#94A3B8", fontSize: 14, fontWeight: 600, fontFamily: font, cursor: "pointer", whiteSpace: "nowrap",
+              }}>Sign In →</button>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =================== BOSS VIEW ===================
+  if (screen === "boss") {
+    return (
+      <div style={{ minHeight: "100vh", background: "#F1F5F9", fontFamily: font }}>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+        <Confetti active={showSuccess} />
+        <DetailModal project={selectedProject} onClose={() => setSelectedProject(null)} />
+
+        {/* "Other" popup */}
+        {showOtherPopup && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.5)", backdropFilter: "blur(4px)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+            <div style={{ background: "#fff", borderRadius: 16, padding: 28, maxWidth: 400, width: "100%", boxShadow: "0 20px 50px rgba(0,0,0,0.2)" }}>
+              <h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 700, color: "#0F172A" }}>Specify Project Type</h3>
+              <p style={{ margin: "0 0 16px", fontSize: 13, color: "#64748B" }}>Please describe your project type</p>
+              <input value={form.customType} onChange={(e) => setForm({ ...form, customType: e.target.value })} placeholder="e.g., Healthcare, Telecom, Tourism..." autoFocus style={{ ...inputStyle, marginBottom: 14 }} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={() => { setForm({ ...form, projectType: PROJECT_TYPES[0], customType: "" }); setShowOtherPopup(false); }} style={{ flex: 1, padding: "12px 0", borderRadius: 10, border: "1px solid #E2E8F0", background: "#fff", color: "#64748B", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: font }}>Cancel</button>
+                <button onClick={() => setShowOtherPopup(false)} disabled={!form.customType.trim()} style={{ flex: 1, padding: "12px 0", borderRadius: 10, border: "none", background: form.customType.trim() ? "linear-gradient(135deg,#0EA5E9,#0284C7)" : "#E2E8F0", color: form.customType.trim() ? "#fff" : "#94A3B8", fontSize: 14, fontWeight: 700, cursor: form.customType.trim() ? "pointer" : "not-allowed", fontFamily: font }}>Confirm</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Header */}
+        <div style={{ background: "linear-gradient(135deg, #0F172A, #1E293B)", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 50, boxShadow: "0 4px 20px rgba(0,0,0,0.1)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div style={{ width: 32, height: 32, borderRadius: 8, background: "linear-gradient(135deg,#0EA5E9,#8B5CF6)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>📋</div>
+            <div>
+              <div style={{ color: "#F8FAFC", fontWeight: 700, fontSize: 14 }}>{userName}</div>
+              <div style={{ color: "#64748B", fontSize: 11 }}>{userPosition}</div>
+            </div>
+          </div>
+          <button onClick={() => { setScreen("login"); setRole(""); setUserName(""); setUserPosition(""); setBossTab("form"); }} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.1)", color: "#94A3B8", borderRadius: 10, padding: "8px 18px", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: font }}>Sign Out</button>
+        </div>
+
+        {/* Tabs */}
+        <div style={{ background: "#fff", borderBottom: "1px solid #E2E8F0", padding: "0 24px", display: "flex", gap: 0 }}>
+          {[["form", "➕ New Project"], ["projects", `📋 My Projects (${myProjects.length})`], ["gantt", "📊 Timeline"]].map(([k, l]) => (
+            <button key={k} onClick={() => setBossTab(k)} style={{
+              padding: "14px 20px", fontSize: 13, fontWeight: bossTab === k ? 700 : 500, color: bossTab === k ? "#0EA5E9" : "#64748B",
+              background: "none", border: "none", borderBottom: bossTab === k ? "3px solid #0EA5E9" : "3px solid transparent",
+              cursor: "pointer", fontFamily: font, transition: "all 0.2s",
+            }}>{l}</button>
+          ))}
+        </div>
+
+        <div style={{ maxWidth: 900, margin: "0 auto", padding: 24 }}>
+          {/* Success */}
+          {showSuccess && (
+            <div style={{ background: "linear-gradient(135deg,#059669,#10B981)", color: "#fff", padding: "14px 22px", borderRadius: 12, marginBottom: 16, fontSize: 15, fontWeight: 700, display: "flex", alignItems: "center", gap: 10, boxShadow: "0 4px 20px rgba(16,185,129,0.3)" }}>
+              🎉 Project submitted successfully! Your data has been recorded.
+            </div>
+          )}
+
+          {/* ===== FORM ===== */}
+          {bossTab === "form" && (
+            <div style={{ background: "#fff", borderRadius: 20, border: "1px solid #E2E8F0", overflow: "hidden", boxShadow: "0 4px 20px rgba(0,0,0,0.04)" }}>
+              <div style={{ background: "linear-gradient(135deg, #0EA5E918, #8B5CF618)", padding: "28px 28px 0" }}>
+                <h2 style={{ fontSize: 24, fontWeight: 800, color: "#0F172A", margin: "0 0 4px" }}>Submit a New Project</h2>
+                <p style={{ color: "#64748B", fontSize: 14, margin: "0 0 24px" }}>Complete the details below. Fields marked * are required. You may submit multiple projects.</p>
+              </div>
+              <div style={{ padding: "20px 28px 28px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                {/* Name */}
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <label style={labelStyle}>PROJECT NAME *</label>
+                  <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g., Mbare Musika" style={inputStyle} />
+                </div>
+                {/* Desc */}
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <label style={labelStyle}>DESCRIPTION</label>
+                  <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Brief overview of the project scope, objectives and expected outcomes..." rows={3} style={{ ...inputStyle, resize: "vertical" }} />
+                </div>
+                {/* Project Type */}
+                <div>
+                  <label style={labelStyle}>PROJECT TYPE</label>
+                  <select value={form.projectType} onChange={(e) => { const v = e.target.value; setForm({ ...form, projectType: v, customType: v !== "Other" ? "" : form.customType }); if (v === "Other") setShowOtherPopup(true); }} style={inputStyle}>
+                    {PROJECT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  {form.projectType === "Other" && form.customType && <div style={{ fontSize: 12, color: "#0EA5E9", marginTop: 4, fontWeight: 600 }}>Type: {form.customType}</div>}
+                </div>
+                {/* Priority */}
+                <div>
+                  <label style={labelStyle}>PRIORITY</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {PRIORITIES.map((p) => (
+                      <button key={p} onClick={() => setForm({ ...form, priority: p })} style={{
+                        flex: 1, padding: "10px 0", borderRadius: 8, border: form.priority === p ? `2px solid ${PRIORITY_COLORS[p].bar}` : "1px solid #E2E8F0",
+                        background: form.priority === p ? PRIORITY_COLORS[p].bg : "#F8FAFC", color: form.priority === p ? PRIORITY_COLORS[p].text : "#94A3B8",
+                        fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: font, transition: "all 0.2s",
+                      }}>{p}</button>
+                    ))}
+                  </div>
+                </div>
+                {/* Status */}
+                <div>
+                  <label style={labelStyle}>STATUS</label>
+                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} style={inputStyle}>
+                    {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                {/* Location */}
+                <div>
+                  <label style={labelStyle}>LOCATION</label>
+                  <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="e.g., Harare, Zimbabwe" style={inputStyle} />
+                </div>
+                {/* Dates */}
+                <div>
+                  <label style={labelStyle}>START DATE *</label>
+                  <input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} style={inputStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>END DATE *</label>
+                  <input type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} style={inputStyle} />
+                </div>
+                {/* Budget */}
+                <div>
+                  <label style={labelStyle}>BUDGET</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <select value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })} style={{ ...inputStyle, width: 90, flex: "none" }}>
+                      {["USD", "ZWL", "ZAR", "GBP", "EUR", "BWP"].map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                    <input value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="Amount" style={{ ...inputStyle }} />
+                  </div>
+                </div>
+                {/* Resources */}
+                <div>
+                  <label style={labelStyle}>RESOURCES NEEDED</label>
+                  <input value={form.resources} onChange={(e) => setForm({ ...form, resources: e.target.value })} placeholder="People, tools, equipment..." style={inputStyle} />
+                </div>
+                {/* Milestones */}
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <MilestoneBuilder milestones={form.milestones} onChange={(m) => setForm({ ...form, milestones: m })} />
+                </div>
+                {/* Stakeholders */}
+                <div>
+                  <label style={labelStyle}>KEY STAKEHOLDERS</label>
+                  <input value={form.stakeholders} onChange={(e) => setForm({ ...form, stakeholders: e.target.value })} placeholder="Names or roles" style={inputStyle} />
+                </div>
+                {/* Dependencies */}
+                <div>
+                  <label style={labelStyle}>DEPENDENCIES</label>
+                  <input value={form.dependencies} onChange={(e) => setForm({ ...form, dependencies: e.target.value })} placeholder="Other projects or teams" style={inputStyle} />
+                </div>
+                {/* Risks */}
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <label style={labelStyle}>RISKS & BLOCKERS</label>
+                  <textarea value={form.risks} onChange={(e) => setForm({ ...form, risks: e.target.value })} placeholder="Known risks, potential blockers, resource constraints..." rows={2} style={{ ...inputStyle, resize: "vertical" }} />
+                </div>
+                {/* Success */}
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <label style={labelStyle}>SUCCESS CRITERIA</label>
+                  <input value={form.successCriteria} onChange={(e) => setForm({ ...form, successCriteria: e.target.value })} placeholder="How will we know this project is complete & successful?" style={inputStyle} />
+                </div>
+                {/* Submit */}
+                <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
+                  <button onClick={handleSubmit} disabled={!form.name || !form.startDate || !form.endDate} style={{
+                    width: "100%", padding: "16px 0", borderRadius: 14, border: "none",
+                    background: form.name && form.startDate && form.endDate ? "linear-gradient(135deg, #0EA5E9, #0284C7)" : "#E2E8F0",
+                    color: form.name && form.startDate && form.endDate ? "#fff" : "#94A3B8", fontSize: 16, fontWeight: 800,
+                    cursor: form.name && form.startDate && form.endDate ? "pointer" : "not-allowed", fontFamily: font,
+                    boxShadow: form.name && form.startDate && form.endDate ? "0 6px 24px rgba(14,165,233,0.35)" : "none", transition: "all 0.3s",
+                  }}>🚀 Submit Project</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===== MY PROJECTS ===== */}
+          {bossTab === "projects" && (
+            <div>
+              {myProjects.length === 0 ? (
+                <div style={{ textAlign: "center", padding: 60, color: "#94A3B8", background: "#fff", borderRadius: 20, border: "1px solid #E2E8F0" }}>
+                  <div style={{ fontSize: 56, marginBottom: 12 }}>📂</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "#475569" }}>No projects submitted yet</div>
+                  <div style={{ fontSize: 14, marginTop: 6 }}>Head over to "New Project" to add your first one</div>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {myProjects.map((p) => {
+                    const pc = PRIORITY_COLORS[p.priority]; const sc = STATUS_COLORS[p.status];
+                    return (
+                      <div key={p.id} onClick={() => setSelectedProject(p)} style={{ background: "#fff", borderRadius: 14, border: "1px solid #E2E8F0", padding: 20, cursor: "pointer", transition: "all 0.2s", boxShadow: "0 2px 8px rgba(0,0,0,0.03)", borderLeft: `4px solid ${pc.bar}` }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 17, fontWeight: 700, color: "#0F172A" }}>{p.name}</span>
+                          <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 12px", borderRadius: 20, background: pc.bg, color: pc.text }}>{p.priority}</span>
+                          <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 12px", borderRadius: 20, background: sc.bg, color: sc.dot }}>● {p.status}</span>
+                        </div>
+                        {p.description && <div style={{ fontSize: 13, color: "#64748B", marginBottom: 10, lineHeight: 1.5 }}>{p.description}</div>}
+                        <div style={{ display: "flex", gap: 16, fontSize: 12, color: "#94A3B8", flexWrap: "wrap" }}>
+                          <span>📅 {p.startDate} → {p.endDate}</span>
+                          <span>🏗️ {p.projectType === "Other" ? p.customType : p.projectType}</span>
+                          {p.budget && <span>💰 {p.currency} {p.budget}</span>}
+                          {p.milestones?.length > 0 && <span>🏁 {p.milestones.length} milestone{p.milestones.length > 1 ? "s" : ""}</span>}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#0EA5E9", marginTop: 10, fontWeight: 600 }}>Click to view full details →</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ===== GANTT ===== */}
+          {bossTab === "gantt" && (
+            <div>
+              <h3 style={{ fontSize: 20, fontWeight: 800, color: "#0F172A", marginBottom: 16 }}>📊 My Project Timeline</h3>
+              <GanttChart projects={myProjects} height={Math.max(300, 120 + myProjects.length * 40)} />
+              {myProjects.filter(p => p.milestones?.length).length > 0 && (
+                <div style={{ marginTop: 12, fontSize: 12, color: "#64748B", display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ width: 8, height: 8, background: "#F59E0B", transform: "rotate(45deg)" }} /> = Milestone
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =================== ADMIN VIEW ===================
+  if (screen === "admin") {
+    const priorityData = PRIORITIES.map((p) => ({ label: p, value: searchedAdmin.filter((pr) => pr.priority === p).length, color: PRIORITY_COLORS[p].bar }));
+    const statusData = STATUSES.map((s) => ({ label: s, value: searchedAdmin.filter((pr) => pr.status === s).length, color: STATUS_COLORS[s].dot }));
+    const highP = searchedAdmin.filter((p) => p.priority === "High" || p.priority === "Critical").length;
+    const inProg = searchedAdmin.filter((p) => p.status === "In Progress").length;
+    const complete = searchedAdmin.filter((p) => p.status === "Complete").length;
+
+    return (
+      <div style={{ minHeight: "100vh", background: "#F1F5F9", fontFamily: font }}>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+        <DetailModal project={selectedProject} onClose={() => setSelectedProject(null)} />
+
+        {/* Header */}
+        <div style={{ background: "linear-gradient(135deg, #0F172A, #1E293B)", padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 50, boxShadow: "0 4px 20px rgba(0,0,0,0.1)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div style={{ width: 32, height: 32, borderRadius: 8, background: "linear-gradient(135deg,#F59E0B,#EF4444)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>⚡</div>
+            <div>
+              <div style={{ color: "#F8FAFC", fontWeight: 700, fontSize: 14 }}>Admin Dashboard</div>
+              <div style={{ color: "#64748B", fontSize: 11 }}>Project Command Center</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={refreshData} style={{ background: "rgba(14,165,233,0.15)", border: "1px solid rgba(14,165,233,0.3)", color: "#0EA5E9", borderRadius: 10, padding: "8px 18px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: font }}>🔄 Refresh</button>
+            <button onClick={() => exportCSV(searchedAdmin, `projects_${adminTab}_${new Date().toISOString().slice(0, 10)}.csv`)} style={{ background: "rgba(16,185,129,0.15)", border: "1px solid rgba(16,185,129,0.3)", color: "#10B981", borderRadius: 10, padding: "8px 18px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: font }}>⬇ Export CSV</button>
+            <button onClick={() => { setScreen("login"); setRole(""); setAdminPass(""); setAdminTab("all"); setSearchQuery(""); }} style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.1)", color: "#94A3B8", borderRadius: 10, padding: "8px 18px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>Sign Out</button>
+          </div>
+        </div>
+
+        {/* Boss tabs */}
+        <div style={{ background: "#fff", borderBottom: "1px solid #E2E8F0", padding: "0 24px", display: "flex", gap: 0, overflowX: "auto" }}>
+          <button onClick={() => setAdminTab("all")} style={{ padding: "14px 20px", fontSize: 13, fontWeight: adminTab === "all" ? 700 : 500, color: adminTab === "all" ? "#F59E0B" : "#64748B", background: "none", border: "none", borderBottom: adminTab === "all" ? "3px solid #F59E0B" : "3px solid transparent", cursor: "pointer", fontFamily: font, whiteSpace: "nowrap" }}>📊 All ({projects.length})</button>
+          {bosses.map((b) => {
+            const c = projects.filter((p) => p.submittedBy === b).length;
+            const pos = projects.find((p) => p.submittedBy === b)?.submittedByPosition || "";
+            return (
+              <button key={b} onClick={() => setAdminTab(b)} style={{ padding: "14px 20px", fontSize: 13, fontWeight: adminTab === b ? 700 : 500, color: adminTab === b ? "#0EA5E9" : "#64748B", background: "none", border: "none", borderBottom: adminTab === b ? "3px solid #0EA5E9" : "3px solid transparent", cursor: "pointer", fontFamily: font, whiteSpace: "nowrap" }}>
+                👤 {b} <span style={{ fontSize: 10, color: "#94A3B8" }}>({pos})</span> · {c}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ maxWidth: 1200, margin: "0 auto", padding: 24 }}>
+          {/* Last updated indicator */}
+          <div style={{ fontSize: 11, color: "#94A3B8", marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#10B981", animation: "pulse 2s ease infinite" }} />
+            Live • Last refreshed: {lastRefresh.toLocaleTimeString()} • Auto-refreshes every 10s
+          </div>
+          <style>{`@keyframes pulse { 0%,100%{opacity:0.4;} 50%{opacity:1;} }`}</style>
+
+          {/* Stats row */}
+          <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+            <StatCard label="TOTAL PROJECTS" value={searchedAdmin.length} icon="📋" />
+            <StatCard label="HIGH / CRITICAL" value={highP} color="#DC2626" icon="🔴" />
+            <StatCard label="IN PROGRESS" value={inProg} color="#3B82F6" icon="🔵" />
+            <StatCard label="COMPLETE" value={complete} color="#10B981" icon="✅" />
+            <StatCard label="SUBMITTERS" value={adminTab === "all" ? bosses.length : 1} color="#8B5CF6" icon="👥" />
+          </div>
+
+          {/* Charts row */}
+          {searchedAdmin.length > 0 && (
+            <div style={{ display: "flex", gap: 16, marginBottom: 20, flexWrap: "wrap" }}>
+              <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #E2E8F0", padding: 20, flex: "1 1 280px", display: "flex", alignItems: "center", gap: 20 }}>
+                <DonutChart data={priorityData} />
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", marginBottom: 10 }}>By Priority</div>
+                  {priorityData.filter(d => d.value > 0).map((d, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                      <div style={{ width: 10, height: 10, borderRadius: 3, background: d.color }} />
+                      <span style={{ fontSize: 13, color: "#475569" }}>{d.label}: <strong>{d.value}</strong></span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #E2E8F0", padding: 20, flex: "1 1 320px" }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", marginBottom: 12 }}>By Status</div>
+                {statusData.filter(d => d.value > 0).map((d, i) => (
+                  <div key={i} style={{ marginBottom: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 600, marginBottom: 3 }}>
+                      <span style={{ color: "#475569" }}>{d.label}</span>
+                      <span style={{ color: d.color }}>{d.value}</span>
+                    </div>
+                    <div style={{ height: 6, borderRadius: 3, background: "#F1F5F9", overflow: "hidden" }}>
+                      <div style={{ height: "100%", borderRadius: 3, background: d.color, width: `${(d.value / (searchedAdmin.length || 1)) * 100}%`, transition: "width 0.6s ease" }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Gantt */}
+          <div style={{ marginBottom: 20 }}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: "#0F172A", marginBottom: 12 }}>
+              {adminTab === "all" ? "📊 Master Timeline — All Projects" : `📊 ${adminTab}'s Projects`}
+            </h3>
+            <GanttChart projects={searchedAdmin} height={Math.min(500, 120 + searchedAdmin.length * 40)} />
+          </div>
+
+          {/* Search */}
+          <div style={{ marginBottom: 16 }}>
+            <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="🔍 Search projects by name, type, submitter, priority, status..." style={{ ...inputStyle, background: "#fff", padding: "14px 16px", fontSize: 14, borderRadius: 12, maxWidth: 500 }} />
+          </div>
+
+          {/* Table */}
+          <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #E2E8F0", overflow: "hidden", boxShadow: "0 4px 20px rgba(0,0,0,0.04)" }}>
+            <div style={{ padding: "16px 20px", borderBottom: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontWeight: 700, fontSize: 15, color: "#0F172A" }}>Project Details ({searchedAdmin.length})</span>
+            </div>
+            {searchedAdmin.length === 0 ? (
+              <div style={{ textAlign: "center", padding: 48, color: "#94A3B8", fontSize: 15 }}>
+                {searchQuery ? "No projects match your search" : "No projects submitted yet. Share the portal link with your managers."}
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: "#F8FAFC" }}>
+                      {["Project", "Submitted By", "Type", "Priority", "Status", "Timeline", "Budget", "Milestones", ""].map((h) => (
+                        <th key={h} style={{ padding: "10px 14px", textAlign: "left", fontWeight: 700, color: "#64748B", fontSize: 10, letterSpacing: 0.8, borderBottom: "1px solid #E2E8F0", whiteSpace: "nowrap" }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {searchedAdmin.map((p) => {
+                      const pc = PRIORITY_COLORS[p.priority]; const sc = STATUS_COLORS[p.status];
+                      const type = p.projectType === "Other" ? p.customType || "Other" : p.projectType;
+                      return (
+                        <tr key={p.id} onClick={() => setSelectedProject(p)} style={{ borderBottom: "1px solid #F1F5F9", cursor: "pointer", transition: "background 0.15s" }}>
+                          <td style={{ padding: "12px 14px" }}>
+                            <div style={{ fontWeight: 600, color: "#0F172A" }}>{p.name}</div>
+                            {p.description && <div style={{ color: "#94A3B8", fontSize: 11, marginTop: 2, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.description}</div>}
+                          </td>
+                          <td style={{ padding: "12px 14px" }}>
+                            <div style={{ fontWeight: 600, color: "#475569" }}>{p.submittedBy}</div>
+                            <div style={{ fontSize: 10, color: "#94A3B8" }}>{p.submittedByPosition}</div>
+                          </td>
+                          <td style={{ padding: "12px 14px", color: "#475569", fontSize: 12 }}>{type}</td>
+                          <td style={{ padding: "12px 14px" }}><span style={{ fontSize: 10, fontWeight: 700, padding: "3px 10px", borderRadius: 20, background: pc.bg, color: pc.text }}>{p.priority}</span></td>
+                          <td style={{ padding: "12px 14px" }}><span style={{ fontSize: 10, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: sc.bg, color: sc.dot }}>● {p.status}</span></td>
+                          <td style={{ padding: "12px 14px", color: "#475569", fontSize: 11, whiteSpace: "nowrap" }}>{p.startDate}<br />{p.endDate}</td>
+                          <td style={{ padding: "12px 14px", color: "#475569", fontSize: 12 }}>{p.budget ? `${p.currency} ${p.budget}` : "—"}</td>
+                          <td style={{ padding: "12px 14px", color: "#475569", fontSize: 12 }}>{p.milestones?.length || 0}</td>
+                          <td style={{ padding: "12px 14px" }}>
+                            <button onClick={(e) => { e.stopPropagation(); deleteProject(p.id); }} style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", fontSize: 12, fontWeight: 700, fontFamily: font, padding: "4px 8px" }}>🗑</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+
+ReactDOM.render(React.createElement(App), document.getElementById('root'));
+
+</script>
 </body>
 </html>
